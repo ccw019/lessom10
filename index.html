@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>生字拼音消消樂 - 家事與食物篇</title>
+    <style>
+        :root {
+            --bg-color: #1a1a2e;
+            --bubble-char: #ffddd2; /* 暖色調 */
+            --bubble-pinyin: #edf6f9;
+            --selected-color: #ffb703;
+            --container-bg: rgba(255, 255, 255, 0.05);
+        }
+
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            overflow: hidden; background-color: var(--bg-color);
+            font-family: 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+            display: flex; justify-content: center; align-items: center;
+        }
+
+        #game-wrapper {
+            width: 95%; height: 95%; max-width: 450px;
+            display: flex; flex-direction: column;
+        }
+
+        #ui-layer {
+            text-align: center; color: white; margin-bottom: 10px;
+        }
+
+        #game-container {
+            position: relative;
+            flex-grow: 1;
+            background: var(--container-bg);
+            border: 2px solid rgba(255, 255, 255, 0.1);
+            border-radius: 15px;
+            overflow: hidden;
+        }
+
+        .bubble {
+            position: absolute;
+            width: 65px;
+            height: 65px;
+            border-radius: 50%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-weight: bold;
+            cursor: pointer;
+            box-shadow: inset -3px -3px 8px rgba(0,0,0,0.2), 0 3px 8px rgba(0,0,0,0.3);
+            transition: top 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.2), left 0.3s, background-color 0.3s;
+            text-align: center;
+            font-size: 0.95rem;
+            z-index: 10;
+        }
+
+        .char-bubble { background-color: var(--bubble-char); color: #8d4b3b; }
+        .pinyin-bubble { background-color: var(--bubble-pinyin); color: #2b2d42; font-size: 0.8rem; }
+
+        .selected {
+            background-color: var(--selected-color) !important;
+            transform: scale(1.15);
+            animation: pulse 1s infinite;
+            z-index: 20;
+        }
+
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(255, 183, 3, 0.7); }
+            70% { box-shadow: 0 0 0 10px rgba(255, 183, 3, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(255, 183, 3, 0); }
+        }
+
+        #win-screen {
+            display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9); color: white;
+            flex-direction: column; justify-content: center; align-items: center; z-index: 100;
+        }
+
+        .restart-btn {
+            margin-top: 20px; padding: 15px 40px; font-size: 1.2rem;
+            background: var(--selected-color); border: none; border-radius: 30px; cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-wrapper">
+    <div id="ui-layer">
+        <div id="score">剩餘配對: --</div>
+    </div>
+    <div id="game-container"></div>
+</div>
+
+<div id="win-screen">
+    <h1>全數完成！</h1>
+    <p>家事與食物單字都記住了嗎？</p>
+    <button class="restart-btn" onclick="location.reload()">再玩一次</button>
+</div>
+
+<script>
+    const vocabulary = [
+        {c: "脫", p: "tuō"}, {c: "關", p: "guān"}, {c: "洗", p: "xǐ"}, 
+        {c: "飯廳", p: "fàntīng"}, {c: "做菜", p: "zuòcài"}, {c: "光", p: "guāng"},
+        {c: "鍋子", p: "guōzi"}, {c: "碗", p: "wǎn"}, {c: "包", p: "bāo"},
+        {c: "壞", p: "huài"}, {c: "破", p: "pò"}, {c: "餡", p: "xiàn"},
+        {c: "扁", p: "biǎn"}, {c: "材料", p: "cáiliào"}, {c: "道", p: "dào"},
+        {c: "鞋", p: "xié"}, {c: "春捲", p: "chūnjuǎn"}, {c: "韓國", p: "hánguó"},
+        {c: "泡菜", p: "pàocài"}, {c: "水餃", p: "shuǐjiǎo"}, {c: "煮", p: "zhǔ"},
+        {c: "飽", p: "飽"}, {c: "筷子", p: "kuàizi"}
+    ];
+
+    const container = document.getElementById('game-container');
+    const scoreDisplay = document.getElementById('score');
+    let selectedBubble = null;
+    let audioCtx = null;
+    let grid = [];
+    const COLUMNS = 5; // 增加列數以容納更多題目
+    const BUBBLE_SIZE = 70; 
+
+    function playPopSound() {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.frequency.setValueAtTime(900, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(150, audioCtx.currentTime + 0.1);
+        gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+        gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.1);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + 0.1);
+    }
+
+    class BubbleItem {
+        constructor(text, pairId, type) {
+            this.text = text;
+            this.pairId = pairId;
+            this.type = type;
+            this.removed = false;
+            this.el = document.createElement('div');
+            this.el.className = `bubble ${type}-bubble`;
+            this.el.innerText = text;
+            this.el.onclick = () => this.onClick();
+            container.appendChild(this.el);
+        }
+
+        updatePosition(col, row) {
+            const offsetX = (container.clientWidth - COLUMNS * BUBBLE_SIZE) / 2;
+            const x = col * BUBBLE_SIZE + offsetX + (BUBBLE_SIZE - 65)/2;
+            const y = container.clientHeight - (row + 1) * BUBBLE_SIZE - 10;
+            this.el.style.left = `${x}px`;
+            this.el.style.top = `${y}px`;
+        }
+
+        onClick() {
+            if (this.removed) return;
+            if (selectedBubble === this) {
+                this.el.classList.remove('selected');
+                selectedBubble = null;
+                return;
+            }
+            if (!selectedBubble) {
+                this.el.classList.add('selected');
+                selectedBubble = this;
+            } else {
+                if (selectedBubble.pairId === this.pairId && selectedBubble.type !== this.type) {
+                    playPopSound();
+                    this.remove();
+                    selectedBubble.remove();
+                    selectedBubble = null;
+                    setTimeout(refreshGrid, 300);
+                } else {
+                    const prev = selectedBubble;
+                    this.el.style.backgroundColor = '#ffafcc';
+                    prev.el.style.backgroundColor = '#ffafcc';
+                    selectedBubble = null;
+                    setTimeout(() => {
+                        this.el.style.backgroundColor = '';
+                        prev.el.style.backgroundColor = '';
+                        this.el.classList.remove('selected');
+                        prev.el.classList.remove('selected');
+                    }, 400);
+                }
+            }
+        }
+
+        remove() {
+            this.removed = true;
+            this.el.style.transform = 'scale(0)';
+            setTimeout(() => this.el.remove(), 300);
+        }
+    }
+
+    function initGame() {
+        grid = Array.from({ length: COLUMNS }, () => []);
+        let pool = [];
+        vocabulary.forEach((item, index) => {
+            pool.push(new BubbleItem(item.c, index, 'char'));
+            pool.push(new BubbleItem(item.p, index, 'pinyin'));
+        });
+        // 隨機打亂
+        pool.sort(() => Math.random() - 0.5);
+
+        // 平均分配到各列
+        let col = 0;
+        pool.forEach(bubble => {
+            grid[col].push(bubble);
+            col = (col + 1) % COLUMNS;
+        });
+        refreshGrid();
+    }
+
+    function refreshGrid() {
+        let count = 0;
+        for (let c = 0; c < COLUMNS; c++) {
+            grid[c] = grid[c].filter(b => !b.removed);
+            grid[c].forEach((bubble, r) => {
+                bubble.updatePosition(c, r);
+                count++;
+            });
+        }
+        scoreDisplay.innerText = `剩餘配對: ${count / 2}`;
+        if (count === 0) {
+            document.getElementById('win-screen').style.display = 'flex';
+        }
+    }
+
+    window.onload = initGame;
+    // 監聽視窗調整大小以修正位置
+    window.onresize = refreshGrid;
+</script>
+</body>
+</html>
